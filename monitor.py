@@ -2,6 +2,8 @@ import json
 import os
 import re
 import subprocess
+import urllib.request
+import urllib.error
 from playwright.sync_api import sync_playwright
 
 SHOP = 'https://www.ciaccolab.it/shop'
@@ -53,7 +55,33 @@ def classify(matches):
 def gh(*args):
     return subprocess.check_output(['gh', *args], text=True).strip()
 
+def telegram_send(message):
+    token = os.getenv('TELEGRAM_BOT_TOKEN', '').strip()
+    chat_id = os.getenv('TELEGRAM_CHAT_ID', '').strip()
+    if not token or not chat_id:
+        raise RuntimeError('Telegram secrets missing')
+    if not re.fullmatch(r'\d+:[A-Za-z0-9_-]+', token) or not re.fullmatch(r'-?\d+', chat_id):
+        raise RuntimeError('Invalid Telegram credentials format')
+    payload = json.dumps({'chat_id': chat_id, 'text': message}, ensure_ascii=False).encode('utf-8')
+    request = urllib.request.Request(
+        'https://api.telegram.org/bot' + token + '/sendMessage',
+        data=payload, headers={'Content-Type': 'application/json'}, method='POST')
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            result = json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f'Telegram HTTP {error.code}; verify bot token, chat ID and /start') from None
+    except Exception:
+        raise RuntimeError('Telegram request failed') from None
+    if not result.get('ok'):
+        raise RuntimeError('Telegram API rejected message')
+    print('Telegram message delivered to API', flush=True)
+
 def main():
+    if os.getenv('TELEGRAM_TEST') == 'true':
+        telegram_send('Ciacco Monitor: test riuscito. Riceverai qui gli avvisi per i panettoni da 500 g.')
+        return
+    telegram_enabled = bool(os.getenv('TELEGRAM_BOT_TOKEN') and os.getenv('TELEGRAM_CHAT_ID'))
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(locale='it-IT')
@@ -70,12 +98,23 @@ def main():
             raise RuntimeError('At least one product could not be verified')
         return
     repo = os.environ['GITHUB_REPOSITORY']
-    issues = json.loads(gh('issue', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title'))
+    issues = json.loads(gh('issue', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,url,body'))
     for name, state in states.items():
         title = f'Ciacco: {name} 500 g disponibile'
         existing = [i for i in issues if i['title'] == title]
-        if state == 'available' and not existing:
-            print(gh('issue', 'create', '--repo', repo, '--title', title, '--body', f'Il selettore del formato 500 g nello shop Ciacco indica disponibilità. Verifica e acquista qui: https://www.ciaccolab.it{PRODUCTS[name]}\n\nLa disponibilità può cambiare rapidamente.'))
+        if state == 'available':
+            if not existing:
+                body = f'Il selettore del formato 500 g nello shop Ciacco indica disponibilità. Verifica e acquista qui: https://www.ciaccolab.it{PRODUCTS[name]}\n\nLa disponibilità può cambiare rapidamente.'
+                url = gh('issue', 'create', '--repo', repo, '--title', title, '--body', body)
+                print(url)
+                existing = [{'number': int(url.rstrip('/').split('/')[-1]), 'body': body}]
+            if telegram_enabled:
+                issue = existing[0]
+                marker = '<!-- ciacco-telegram-sent -->'
+                if marker not in issue['body']:
+                    prefix = 'PRIORITÀ: ' if name == 'Gianduja' else ''
+                    telegram_send(f'{prefix}Ciacco: {name} 500 g DISPONIBILE!\nhttps://www.ciaccolab.it{PRODUCTS[name]}')
+                    gh('issue', 'edit', str(issue['number']), '--repo', repo, '--body', issue['body'] + '\n\n' + marker)
         elif state == 'sold_out':
             for i in existing:
                 print(gh('issue', 'close', str(i['number']), '--repo', repo))
