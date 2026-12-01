@@ -9,8 +9,6 @@ from playwright.sync_api import sync_playwright
 SHOP = 'https://www.ciaccolab.it/shop'
 PRODUCTS = {
     'Gianduja': '/shop/p/panettone-amaro-ng8wd-l4asc',
-    'Albicocca e Cioccolato': '/shop/p/panettone-amaro-ng8wd',
-    'Amaro': '/shop/p/panettone-amaro',
     'Milano': '/shop/p/panettone-amaro-ng8wd-paa3w',
 }
 
