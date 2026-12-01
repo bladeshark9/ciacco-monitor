@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '2-57/5 * * * *'
   workflow_dispatch:
+    inputs:
+      telegram_test:
+        description: 'Invia un messaggio di prova su Telegram'
+        type: boolean
+        default: false
 permissions:
   contents: read
   issues: write
@@ -20,6 +25,10 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright==1.56.0
       - run: python -m playwright install --with-deps chromium
+        if: ${{ inputs.telegram_test != true }}
       - run: python monitor.py
         env:
           GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_TEST: ${{ inputs.telegram_test == true }}
